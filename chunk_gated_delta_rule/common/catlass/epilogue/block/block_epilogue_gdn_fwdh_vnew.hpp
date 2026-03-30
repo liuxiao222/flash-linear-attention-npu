@@ -79,7 +79,7 @@ public:
 //        srcUbTensor = resource.ubBuf.template GetBufferByByte<UElementInput>(SRC_UB_TENSOR_OFFSET);
 //        floatUbTensor = resource.ubBuf.template GetBufferByByte<float>(FLOAT_UB_TENSOR_OFFSET);
 //        halfUbTensor = resource.ubBuf.template GetBufferByByte<half>(FLOAT_UB_TENSOR_OFFSET); //复用
-//        gUbTensor = resource.ubBuf.template GetBufferByByte<GElementInput>(G_UB_TENSOR_OFFSET);
+//        gFloatUbTensor = resource.ubBuf.template GetBufferByByte<GElementInput>(G_UB_TENSOR_OFFSET);
 //        gUbhalfTensor = resource.ubBuf.template GetBufferByByte<half>(G_UB_HALF_TENSOR_OFFSET);
 //        wsUbTensor = resource.ubBuf.template GetBufferByByte<half>(WS_UB_TENSOR_OFFSET);
 //        gsubUbTensor = resource.ubBuf.template GetBufferByByte<half>(GSUB_UB_TENSOR_OFFSET);
@@ -106,7 +106,7 @@ public:
         uUbTensor_ping = resource.ubBuf.template GetBufferByByte<UElementInput>(U_UB_TENSOR_OFFSET);
         uUbHalfTensor_ping = resource.ubBuf.template GetBufferByByte<half>(U_UB_TENSOR_OFFSET);
         wsUbTensor_ping = resource.ubBuf.template GetBufferByByte<half>(WS_UB_TENSOR_OFFSET);
-        gUbTensor_ping = resource.ubBuf.template GetBufferByByte<GElementInput>(G_UB_TENSOR_OFFSET);
+        gFloatUbTensor_ping = resource.ubBuf.template GetBufferByByte<float>(G_UB_TENSOR_OFFSET);
         gUbHalfTensor_ping = resource.ubBuf.template GetBufferByByte<half>(G_UB_TENSOR_OFFSET);
         vNewOutputUbTensor_ping = resource.ubBuf.template GetBufferByByte<VElementOutput>(VNEW_OUTPUT_UB_TENSOR_OFFSET);
         vNewOutputUbHalfTensor_ping = resource.ubBuf.template GetBufferByByte<half>(VNEW_OUTPUT_UB_TENSOR_OFFSET);
@@ -119,19 +119,22 @@ public:
         constexpr uint32_t G_UB_TENSOR_OFFSET_pong = WS_UB_TENSOR_OFFSET_pong + HALF_UB_TENSOR_SIZE;
         constexpr uint32_t VNEW_OUTPUT_UB_TENSOR_OFFSET_pong = G_UB_TENSOR_OFFSET_pong + GSUB_UB_TENSOR_SIZE;
         constexpr uint32_t VNEW_DECAY_UB_TENSOR_OFFSET_pong = VNEW_OUTPUT_UB_TENSOR_OFFSET_pong + HALF_UB_TENSOR_SIZE;
+        constexpr uint32_t G_INPUT_UB_TENSOR_OFFSET_ping = VNEW_DECAY_UB_TENSOR_OFFSET_pong + HALF_UB_TENSOR_SIZE;
+        constexpr uint32_t G_INPUT_UB_TENSOR_OFFSET_pong = G_INPUT_UB_TENSOR_OFFSET_ping + GSUB_UB_TENSOR_SIZE;
 
-        constexpr uint32_t SHARE_TENSOR_OFFSET = VNEW_DECAY_UB_TENSOR_OFFSET_pong + HALF_UB_TENSOR_SIZE;
+        constexpr uint32_t SHARE_TENSOR_OFFSET = G_INPUT_UB_TENSOR_OFFSET_pong + GSUB_UB_TENSOR_SIZE;
 
         uUbTensor_pong = resource.ubBuf.template GetBufferByByte<UElementInput>(U_UB_TENSOR_OFFSET_pong);
         uUbHalfTensor_pong = resource.ubBuf.template GetBufferByByte<half>(U_UB_TENSOR_OFFSET_pong);
         wsUbTensor_pong = resource.ubBuf.template GetBufferByByte<half>(WS_UB_TENSOR_OFFSET_pong);
-        gUbTensor_pong = resource.ubBuf.template GetBufferByByte<GElementInput>(G_UB_TENSOR_OFFSET_pong);
+        gFloatUbTensor_pong = resource.ubBuf.template GetBufferByByte<float>(G_UB_TENSOR_OFFSET_pong);
         gUbHalfTensor_pong = resource.ubBuf.template GetBufferByByte<half>(G_UB_TENSOR_OFFSET_pong);
         vNewOutputUbTensor_pong = resource.ubBuf.template GetBufferByByte<VElementOutput>(VNEW_OUTPUT_UB_TENSOR_OFFSET_pong);
         vNewOutputUbHalfTensor_pong = resource.ubBuf.template GetBufferByByte<half>(VNEW_OUTPUT_UB_TENSOR_OFFSET_pong);
         vNewDecayUbTensor_pong = resource.ubBuf.template GetBufferByByte<VElementOutput>(VNEW_DECAY_UB_TENSOR_OFFSET_pong);
         vNewDecayUbHalfTensor_pong = resource.ubBuf.template GetBufferByByte<half>(VNEW_DECAY_UB_TENSOR_OFFSET_pong);
-
+        gUbTensor_ping = resource.ubBuf.template GetBufferByByte<GElementInput>(G_INPUT_UB_TENSOR_OFFSET_ping);
+        gUbTensor_pong = resource.ubBuf.template GetBufferByByte<GElementInput>(G_INPUT_UB_TENSOR_OFFSET_pong);
 
         shareBuffer_ = resource.ubBuf.template GetBufferByByte<uint8_t>(SHARE_TENSOR_OFFSET);
 
@@ -162,7 +165,7 @@ public:
     void operator()(
         AscendC::GlobalTensor<VElementOutput> vnewOutput,
         AscendC::GlobalTensor<VElementOutput> vnewdecayOutput,
-        AscendC::GlobalTensor<float> gInput,
+        AscendC::GlobalTensor<GElementInput> gInput,
         AscendC::GlobalTensor<UElementInput> uInput,
         AscendC::GlobalTensor<WSElementInput> wsInput,
         uint32_t chunkSize,
@@ -212,7 +215,7 @@ public:
 
         AscendC::GlobalTensor<VElementOutput> vnewOutputThisSubBlock = vnewOutput[offsetK];
         AscendC::GlobalTensor<VElementOutput> vnewdecayOutputThisSubBlock = vnewdecayOutput[offsetK];
-        AscendC::GlobalTensor<float> gInputThisSubBlock = gInput;
+        AscendC::GlobalTensor<GElementInput> gInputThisSubBlock = gInput;
         AscendC::GlobalTensor<UElementInput> uInputThisSubBlock = uInput[offsetK];
         AscendC::GlobalTensor<WSElementInput> wsInputThisSubBlock = wsInput[offsetK];
         AscendC::LocalTensor<half> vNewUbHalfTensor;
@@ -221,14 +224,15 @@ public:
         AscendC::LocalTensor<UElementInput> uUbTensor = pingpongFlag == 0 ? uUbTensor_ping : uUbTensor_pong;
         AscendC::LocalTensor<half> uUbHalfTensor = pingpongFlag == 0 ? uUbHalfTensor_ping : uUbHalfTensor_pong;
         AscendC::LocalTensor<half> wsUbTensor = pingpongFlag == 0 ? wsUbTensor_ping : wsUbTensor_pong;
-        AscendC::LocalTensor<float> gUbTensor = pingpongFlag == 0 ? gUbTensor_ping : gUbTensor_pong;
+        AscendC::LocalTensor<float> gFloatUbTensor = pingpongFlag == 0 ? gFloatUbTensor_ping : gFloatUbTensor_pong;
         AscendC::LocalTensor<half> gUbHalfTensor = pingpongFlag == 0 ? gUbHalfTensor_ping : gUbHalfTensor_pong;
+        AscendC::LocalTensor<GElementInput> gUbTensor = pingpongFlag == 0 ? gUbTensor_ping : gUbTensor_pong;
         AscendC::LocalTensor<VElementOutput> vNewOutputUbTensor = pingpongFlag == 0 ? vNewOutputUbTensor_ping : vNewOutputUbTensor_pong;
         AscendC::LocalTensor<half> vNewOutputUbHalfTensor = pingpongFlag == 0 ? vNewOutputUbHalfTensor_ping : vNewOutputUbHalfTensor_pong;
         AscendC::LocalTensor<VElementOutput> vNewDecayUbTensor = pingpongFlag == 0 ? vNewDecayUbTensor_ping : vNewDecayUbTensor_pong;
         AscendC::LocalTensor<half> vNewDecayUbHalfTensor = pingpongFlag == 0 ? vNewDecayUbHalfTensor_ping : vNewDecayUbHalfTensor_pong;
 
-        AscendC::DataCopyParams gUbParams{1, (uint16_t)(mActual * sizeof(float)), 0, 0};
+        AscendC::DataCopyParams gUbParams{1, (uint16_t)(mActual * sizeof(GElementInput)), 0, 0};
         AscendC::DataCopyPadParams gUbPadParams{false, 0, 0, 0};
 
         AscendC::SetFlag<AscendC::HardEvent::V_MTE2>(EVENT_ID0 + pingpongFlag);
@@ -239,27 +243,35 @@ public:
 //        AscendC::WaitFlag<AscendC::HardEvent::MTE3_V>(EVENT_ID0);
 
         AscendC::WaitFlag<AscendC::HardEvent::V_MTE2>(EVENT_ID2 + pingpongFlag);
-        AscendC::DataCopyPad(gUbTensor, gInputThisSubBlock, gUbParams, gUbPadParams);
-        AscendC::SetFlag<AscendC::HardEvent::MTE2_V>(EVENT_ID2 + pingpongFlag);
-        AscendC::WaitFlag<AscendC::HardEvent::MTE2_V>(EVENT_ID2 + pingpongFlag);
 
-        // AscendC::Cast(gUbHalfTensor, gUbTensor, AscendC::RoundMode::CAST_NONE, mActual);
+        if constexpr (std::is_same<GElementInput, float>::value) {
+            AscendC::DataCopyPad(gFloatUbTensor, gInputThisSubBlock, gUbParams, gUbPadParams);
+            AscendC::SetFlag<AscendC::HardEvent::MTE2_V>(EVENT_ID2 + pingpongFlag);
+            AscendC::WaitFlag<AscendC::HardEvent::MTE2_V>(EVENT_ID2 + pingpongFlag);
+        } else { // std::is_same<GElementInput, bfloat16_t>::value
+            AscendC::DataCopyPad(gUbTensor, gInputThisSubBlock, gUbParams, gUbPadParams);
+            AscendC::SetFlag<AscendC::HardEvent::MTE2_V>(EVENT_ID2 + pingpongFlag);
+            AscendC::WaitFlag<AscendC::HardEvent::MTE2_V>(EVENT_ID2 + pingpongFlag);
+            AscendC::Cast(gFloatUbTensor, gUbTensor, AscendC::RoundMode::CAST_NONE, mActual);
+        }
+
+        // AscendC::Cast(gUbHalfTensor, gFloatUbTensor, AscendC::RoundMode::CAST_NONE, mActual);
 
         AscendC::SetFlag<AscendC::HardEvent::V_S>(EVENT_ID2 + pingpongFlag);
         AscendC::WaitFlag<AscendC::HardEvent::V_S>(EVENT_ID2 + pingpongFlag);
-        float inputVal = gUbTensor.GetValue(mActual-1);
+        float inputVal = gFloatUbTensor.GetValue(mActual-1);
         AscendC::SetFlag<AscendC::HardEvent::S_V>(EVENT_ID2 + pingpongFlag);
         AscendC::WaitFlag<AscendC::HardEvent::S_V>(EVENT_ID2 + pingpongFlag);
 
         AscendC::Duplicate<float>(floatUbTensor, inputVal, mActual);
         AscendC::PipeBarrier<PIPE_V>();
 
-        AscendC::Sub<float>(gUbTensor, floatUbTensor, gUbTensor, mActual);
+        AscendC::Sub<float>(gFloatUbTensor, floatUbTensor, gFloatUbTensor, mActual);
         AscendC::PipeBarrier<PIPE_V>();
 
-        AscendC::Exp(gUbTensor, gUbTensor, mActual);
+        AscendC::Exp(gFloatUbTensor, gFloatUbTensor, mActual);
         AscendC::PipeBarrier<PIPE_V>();
-        AscendC::Cast(gUbHalfTensor, gUbTensor, AscendC::RoundMode::CAST_NONE, mActual);
+        AscendC::Cast(gUbHalfTensor, gFloatUbTensor, AscendC::RoundMode::CAST_NONE, mActual);
         AscendC::PipeBarrier<PIPE_V>();
 
         uint32_t dstShape_[2] = {gbrcReptime*8, nvActual};
@@ -340,8 +352,9 @@ private:
     AscendC::LocalTensor<UElementInput> uUbTensor_ping;
     AscendC::LocalTensor<half> uUbHalfTensor_ping;
     AscendC::LocalTensor<half> wsUbTensor_ping;
-    AscendC::LocalTensor<float> gUbTensor_ping;
+    AscendC::LocalTensor<float> gFloatUbTensor_ping;
     AscendC::LocalTensor<half> gUbHalfTensor_ping;
+    AscendC::LocalTensor<GElementInput> gUbTensor_ping;
     AscendC::LocalTensor<VElementOutput> vNewOutputUbTensor_ping;
     AscendC::LocalTensor<half> vNewOutputUbHalfTensor_ping;
     AscendC::LocalTensor<VElementOutput> vNewDecayUbTensor_ping;
@@ -350,8 +363,9 @@ private:
     AscendC::LocalTensor<UElementInput> uUbTensor_pong;
     AscendC::LocalTensor<half> uUbHalfTensor_pong;
     AscendC::LocalTensor<half> wsUbTensor_pong;
-    AscendC::LocalTensor<float> gUbTensor_pong;
+    AscendC::LocalTensor<float> gFloatUbTensor_pong;
     AscendC::LocalTensor<half> gUbHalfTensor_pong;
+    AscendC::LocalTensor<GElementInput> gUbTensor_pong;
     AscendC::LocalTensor<VElementOutput> vNewOutputUbTensor_pong;
     AscendC::LocalTensor<half> vNewOutputUbHalfTensor_pong;
     AscendC::LocalTensor<VElementOutput> vNewDecayUbTensor_pong;

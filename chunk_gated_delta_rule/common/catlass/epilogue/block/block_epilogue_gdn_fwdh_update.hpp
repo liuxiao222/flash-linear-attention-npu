@@ -92,10 +92,14 @@ public:
         hUpdateUbHalfTensor = resource.ubBuf.template GetBufferByByte<half>(HUPDATE_UB_TENSOR_OFFSET);
 
         hOutputUbFloatTensor = resource.ubBuf.template GetBufferByByte<float>(HUPDATE_UB_TENSOR_OFFSET);
+        finalStateBf16Tensor = resource.ubBuf.template GetBufferByByte<bfloat16_t>(HUPDATE_UB_TENSOR_OFFSET);
+
         hOutputUbTensor = resource.ubBuf.template GetBufferByByte<HElementOutput>(HOUTPUT_UB_TENSOR_OFFSET);
         hOutputUbHalfTensor = resource.ubBuf.template GetBufferByByte<half>(HOUTPUT_UB_TENSOR_OFFSET);
+        // finalStateBf16Tensor = resource.ubBuf.template GetBufferByByte<bfloat16_t>(HOUTPUT_UB_TENSOR_OFFSET);
 
         glastUbTensor = resource.ubBuf.template GetBufferByByte<half>(G_TENSOR_OFFSET);
+        // finalStateBf16Tensor = resource.ubBuf.template GetBufferByByte<bfloat16_t>(G_TENSOR_OFFSET);
 
         // AscendC::SetFlag<AscendC::HardEvent::V_MTE2>(EVENT_ID1);
         // AscendC::SetFlag<AscendC::HardEvent::MTE3_V>(EVENT_ID0);
@@ -122,7 +126,7 @@ public:
     void operator()(
         AscendC::GlobalTensor<HElementOutput> hOutput,
         AscendC::GlobalTensor<FinalStateElement> finalState,
-        AscendC::GlobalTensor<float> gInput,
+        AscendC::GlobalTensor<GElementInput> gInput,
         AscendC::GlobalTensor<HElementInput> hInput,
         AscendC::GlobalTensor<HUpdateElementInput> hUpdateInput,
         uint32_t chunkSize,
@@ -146,7 +150,7 @@ public:
 
         AscendC::GlobalTensor<HElementOutput> hOutputThisSubBlock = hOutput[offsetH];
         AscendC::GlobalTensor<FinalStateElement> finalStateThisSubBlock = finalState[offsetH];
-        AscendC::GlobalTensor<float> gInputThisSubBlock = gInput;
+        AscendC::GlobalTensor<GElementInput> gInputThisSubBlock = gInput;
         AscendC::GlobalTensor<HElementInput> hInputThisSubBlock = hInput[offsetH];
         AscendC::GlobalTensor<HUpdateElementInput> hUpdateInputThisSubBlock = hUpdateInput[offsetH];
 
@@ -165,7 +169,15 @@ public:
             AscendC::SetFlag<AscendC::HardEvent::MTE2_V>(EVENT_ID0);
             AscendC::WaitFlag<AscendC::HardEvent::MTE2_V>(EVENT_ID0);
         }
-        glastUbTensor.SetValue(0, (half)gInputThisSubBlock.GetValue(chunkSize-1));
+
+
+        if constexpr (std::is_same<GElementInput, float>::value) {
+            glastUbTensor.SetValue(0, (half)gInputThisSubBlock.GetValue(chunkSize-1));
+        } else { // std::is_same<GElementInput, bfloat16_t>::value
+            float gValue = AscendC::ToFloat(gInputThisSubBlock.GetValue(chunkSize-1));
+            glastUbTensor.SetValue(0, (half)gValue);
+        }
+        
         AscendC::SetFlag<AscendC::HardEvent::S_V>(EVENT_ID0);
         AscendC::WaitFlag<AscendC::HardEvent::S_V>(EVENT_ID0);
         AscendC::Exp(glastUbTensor, glastUbTensor, 1);
@@ -188,11 +200,25 @@ public:
         AscendC::Add<half>(hUbHalfTensor, hUbHalfTensor, hUpdateUbHalfTensor, mActualThisSubBlock * nActual);
 
         if (isFinalState) {
-            AscendC::PipeBarrier<PIPE_V>();
-            AscendC::Cast(hOutputUbFloatTensor, hUbHalfTensor, AscendC::RoundMode::CAST_NONE, mActualThisSubBlock * nActual);
-            AscendC::SetFlag<AscendC::HardEvent::V_MTE3>(EVENT_ID0);
-            AscendC::WaitFlag<AscendC::HardEvent::V_MTE3>(EVENT_ID0);
-            AscendC::DataCopy(finalStateThisSubBlock, hOutputUbFloatTensor, mActualThisSubBlock * nActual);
+            if constexpr(std::is_same<FinalStateElement, float>::value) {
+                AscendC::PipeBarrier<PIPE_V>();
+                AscendC::Cast(hOutputUbFloatTensor, hUbHalfTensor, AscendC::RoundMode::CAST_NONE, mActualThisSubBlock * nActual);
+                AscendC::SetFlag<AscendC::HardEvent::V_MTE3>(EVENT_ID0);
+                AscendC::WaitFlag<AscendC::HardEvent::V_MTE3>(EVENT_ID0);
+                AscendC::DataCopy(finalStateThisSubBlock, hOutputUbFloatTensor, mActualThisSubBlock * nActual);
+            } else if constexpr (std::is_same<FinalStateElement, half>::value) {
+                AscendC::SetFlag<AscendC::HardEvent::V_MTE3>(EVENT_ID0);
+                AscendC::WaitFlag<AscendC::HardEvent::V_MTE3>(EVENT_ID0);
+                AscendC::DataCopy(finalStateThisSubBlock, hUbHalfTensor, mActualThisSubBlock * nActual);
+            } else if constexpr (std::is_same<FinalStateElement, bfloat16_t>::value) {
+                AscendC::PipeBarrier<PIPE_V>();
+                AscendC::Cast(hOutputUbFloatTensor, hUbHalfTensor, AscendC::RoundMode::CAST_NONE, mActualThisSubBlock * nActual);
+                AscendC::PipeBarrier<PIPE_V>();
+                AscendC::Cast(finalStateBf16Tensor, hOutputUbFloatTensor, AscendC::RoundMode::CAST_RINT, mActualThisSubBlock * nActual);
+                AscendC::SetFlag<AscendC::HardEvent::V_MTE3>(EVENT_ID0);
+                AscendC::WaitFlag<AscendC::HardEvent::V_MTE3>(EVENT_ID0);
+                AscendC::DataCopy(finalStateThisSubBlock, finalStateBf16Tensor, mActualThisSubBlock * nActual);
+            }
         } else {
             if constexpr(!std::is_same<HElementOutput, half>::value) {
                 AscendC::PipeBarrier<PIPE_V>();
@@ -220,6 +246,7 @@ private:
 
     AscendC::LocalTensor<float> hOutputUbFloatTensor;
     AscendC::LocalTensor<HElementOutput> hOutputUbTensor;
+    AscendC::LocalTensor<bfloat16_t> finalStateBf16Tensor;
     AscendC::LocalTensor<half> hOutputUbHalfTensor;
 
     AscendC::LocalTensor<half> glastUbTensor;

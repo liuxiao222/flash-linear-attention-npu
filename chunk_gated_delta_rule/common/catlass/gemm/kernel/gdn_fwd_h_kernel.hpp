@@ -22,6 +22,8 @@ using namespace Catlass;
 namespace Catlass::Gemm::Kernel {
 
 template<
+    typename StateType,
+    typename GType,
     class CubeScheduler, 
     class VecScheduler, 
     class BlockMmadWH,
@@ -39,13 +41,13 @@ public:
     using ElementK = typename BlockMmadKV::ElementA;
     using ElementW = typename BlockMmadWH::ElementA;
     using ElementU = typename BlockMmadKV::ElementB;
-    using ElementG = float;
+    using ElementG = GType;
     using ElementH = typename BlockMmadWH::ElementB;
     using ElementV = typename BlockMmadKV::ElementB;
     using ElementVWork = half;
     using ElementHWork = half;
-    using ElementInitialState = float;
-    using ElementFinalState = float;
+    using ElementInitialState = StateType;
+    using ElementFinalState = StateType;
 
     using L1TileShape = typename BlockMmadWH::L1TileShape;
     
@@ -213,10 +215,26 @@ public:
             EpilogueGDNFwdHVnew epilogueGDNFwdHVnew(resource);
 
             if (useInitialState) {
-                AscendC::LocalTensor<ElementInitialState> floatUbTensorPing = resource.ubBuf.template GetBufferByByte<float>(0);
-                AscendC::LocalTensor<ElementInitialState> floatUbTensorPong = resource.ubBuf.template GetBufferByByte<float>(96 * 1024);
-                AscendC::LocalTensor<ElementH> hUbTensorPing = resource.ubBuf.template GetBufferByByte<ElementH>(64 * 1024);
-                AscendC::LocalTensor<ElementH> hUbTensorPong = resource.ubBuf.template GetBufferByByte<ElementH>(160 * 1024);
+                AscendC::LocalTensor<ElementInitialState> initStateUbTensorPing = resource.ubBuf.template GetBufferByByte<ElementInitialState>(0);
+                AscendC::LocalTensor<ElementInitialState> initStateUbTensorPong = resource.ubBuf.template GetBufferByByte<ElementInitialState>(96 * 1024);
+                AscendC::LocalTensor<float> initStateFloatUbTensorPing;
+                AscendC::LocalTensor<float> initStateFloatUbTensorPong;
+                AscendC::LocalTensor<ElementH> hUbTensorPing;
+                AscendC::LocalTensor<ElementH> hUbTensorPong;
+                if constexpr (std::is_same<ElementInitialState, float>::value) {
+                    hUbTensorPing = resource.ubBuf.template GetBufferByByte<ElementH>(64 * 1024);
+                    hUbTensorPong = resource.ubBuf.template GetBufferByByte<ElementH>(160 * 1024);
+                } else { // ElementInitialState == bfloat_t
+                    // 该场景的分配方式最大支持 128 * 128 个ElementInitialState类型元素
+                    // 0~32K initState input buffer_ping 类型ElementInitialState
+                    // 32K~96K initState cast buffer_ping 类型float
+                    // 32K~64K h buffer_ping 类型ElementH
+                    initStateFloatUbTensorPing = resource.ubBuf.template GetBufferByByte<float>(32 * 1024);
+                    initStateFloatUbTensorPong = resource.ubBuf.template GetBufferByByte<float>(128 * 1024);
+                    hUbTensorPing = resource.ubBuf.template GetBufferByByte<ElementH>(32 * 1024);
+                    hUbTensorPong = resource.ubBuf.template GetBufferByByte<ElementH>(128 * 1024);
+                }
+
                 uint32_t totalChunks = isVariedLen ? gmNumChunks.GetValue(tokenBatch) : ((seqlen + chunkSize - 1) / chunkSize);
                 uint32_t stateBlockSize = kHeadDim * vHeadDim;
                 uint32_t pingpongFlag = 1;
@@ -229,16 +247,33 @@ public:
                             uint32_t chunkOffset = isVariedLen ? gmNumChunks.GetValue(tokenBatchIdx) : 0;
                             uint32_t initialStateOffset = (batchIdx * vNumHead + vHeadIdx) * stateBlockSize;
                             uint32_t hOffset = (shapeBatchIdx * vNumHead * totalChunks + vHeadIdx * totalChunks + chunkOffset) * stateBlockSize;
-                            AscendC::LocalTensor<ElementInitialState> floatUbTensor = pingpongFlag ? floatUbTensorPing : floatUbTensorPong;
                             AscendC::LocalTensor<ElementH> hUbTensor = pingpongFlag ? hUbTensorPing : hUbTensorPong;
                             auto event_id = pingpongFlag ? EVENT_ID1 : EVENT_ID0;
                             AscendC::WaitFlag<AscendC::HardEvent::MTE3_MTE2>(event_id);
-                            AscendC::DataCopy(floatUbTensor, gmInitialState[initialStateOffset], stateBlockSize);
-                            AscendC::SetFlag<AscendC::HardEvent::MTE2_V>(event_id);
-                            AscendC::WaitFlag<AscendC::HardEvent::MTE2_V>(event_id);
-                            AscendC::Cast(hUbTensor, floatUbTensor, AscendC::RoundMode::CAST_RINT, stateBlockSize);
-                            AscendC::SetFlag<AscendC::HardEvent::V_MTE3>(event_id);
-                            AscendC::WaitFlag<AscendC::HardEvent::V_MTE3>(event_id);
+                            if constexpr (std::is_same<ElementInitialState, float>::value) {
+                                AscendC::LocalTensor<ElementInitialState> initStateUbTensor = pingpongFlag ? initStateUbTensorPing : initStateUbTensorPong;
+                                AscendC::DataCopy(initStateUbTensor, gmInitialState[initialStateOffset], stateBlockSize);
+                                AscendC::SetFlag<AscendC::HardEvent::MTE2_V>(event_id);
+                                AscendC::WaitFlag<AscendC::HardEvent::MTE2_V>(event_id);
+                                AscendC::Cast(hUbTensor, initStateUbTensor, AscendC::RoundMode::CAST_RINT, stateBlockSize);
+                                AscendC::SetFlag<AscendC::HardEvent::V_MTE3>(event_id);
+                                AscendC::WaitFlag<AscendC::HardEvent::V_MTE3>(event_id);
+                            } else if constexpr (std::is_same<ElementInitialState, ElementH>::value) {
+                                AscendC::DataCopy(hUbTensor, gmInitialState[initialStateOffset], stateBlockSize);
+                                AscendC::SetFlag<AscendC::HardEvent::MTE2_MTE3>(event_id);
+                                AscendC::WaitFlag<AscendC::HardEvent::MTE2_MTE3>(event_id);
+                            } else { // ElementInitialState == bfloat_t && ElementH == half
+                                AscendC::LocalTensor<ElementInitialState> initStateUbTensor = pingpongFlag ? initStateUbTensorPing : initStateUbTensorPong;
+                                AscendC::LocalTensor<float> initStateFloatUbTensor = pingpongFlag ? initStateFloatUbTensorPing : initStateFloatUbTensorPong;
+                                AscendC::DataCopy(initStateUbTensor, gmInitialState[initialStateOffset], stateBlockSize);
+                                AscendC::SetFlag<AscendC::HardEvent::MTE2_V>(event_id);
+                                AscendC::WaitFlag<AscendC::HardEvent::MTE2_V>(event_id);
+                                AscendC::Cast(initStateFloatUbTensor, initStateUbTensor, AscendC::RoundMode::CAST_NONE, stateBlockSize);
+                                AscendC::PipeBarrier<PIPE_V>();
+                                AscendC::Cast(hUbTensor, initStateFloatUbTensor, AscendC::RoundMode::CAST_RINT, stateBlockSize);
+                                AscendC::SetFlag<AscendC::HardEvent::V_MTE3>(event_id);
+                                AscendC::WaitFlag<AscendC::HardEvent::V_MTE3>(event_id);
+                            }
                             AscendC::DataCopy(gmH[hOffset], hUbTensor, stateBlockSize);
                             AscendC::SetFlag<AscendC::HardEvent::MTE3_MTE2>(event_id);
                             pingpongFlag = 1 - pingpongFlag;

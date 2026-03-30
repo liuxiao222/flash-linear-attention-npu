@@ -94,6 +94,13 @@ ge::graphStatus Tiling4ChunkGatedDeltaRuleFwdH(gert::TilingContext *context)
     auto dtype = context->GetInputTensor(0)->GetDataType();
     uint64_t dataType =  dtype == ge::DT_BF16 ? 1 : 0;
 
+    auto stateDesc = context->GetOptionalInputDesc(INPUT_INITIAL_STATE_IDX);
+    auto stateDtype = ge::DT_FLOAT;
+    if (stateDesc != nullptr) {
+        stateDtype = stateDesc->GetDataType();
+    }
+    uint64_t stateTypeMode = stateDtype == ge::DT_BF16 ? 1 : 0;
+
     const auto ascendcPlatform = platform_ascendc::PlatformAscendC(context->GetPlatformInfo());
     uint32_t aicCoreNum = ascendcPlatform.GetCoreNumAic();
     context->SetBlockDim(aicCoreNum);
@@ -126,6 +133,7 @@ ge::graphStatus Tiling4ChunkGatedDeltaRuleFwdH(gert::TilingContext *context)
     tiling.set_useInitialState(useInitialState);
     tiling.set_storeFinalState(storeFinalState);
     tiling.set_dataType(dataType);
+    tiling.set_stateTypeMode(stateTypeMode);
     tiling.set_isVariedLen(isVariedLen);
     tiling.set_shapeBatch(shapeBatch);
     tiling.set_tokenBatch(tokenBatch);
