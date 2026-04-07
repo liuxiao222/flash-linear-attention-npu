@@ -60,6 +60,9 @@ struct BlockSchedulerGdnFwdH {
     uint32_t tokenBatch;
     bool useInitialState;
     bool storeFinalState;
+    // 支持变长场景的空batch输入
+    bool isEmptyBatch{false};
+    bool isChangeBatch{false};
 
     uint32_t taskIdx;
     uint32_t taskLoops;
@@ -163,6 +166,9 @@ struct BlockSchedulerGdnFwdH {
                 return;
             }
             vIdx = taskIdx / (batch * vNumHead);
+            // 2batch, 16task, taskLoops=1, headInnerLoop=1为例: 0~7核的batchIdx=0, 7~15核的batchIdx=1
+            // 10batch, 80task, taskLoops=2, headInnerLoop=2为例: 0~3核的batchIdx=0, 4~7核的batchIdx=1, ..., 4~7核的batchIdx=1, 20~23核batchIdx=5
+            // 先把batch0的8个head分给每个核，先把batch1的8个head分给每个核......
             batchIdx = (taskIdx - vIdx * batch * vNumHead) / vNumHead;
             baseHeadIdx = taskIdx % vNumHead;
             shapeBatchIdx = isVariedLen ? 0 : batchIdx;
@@ -203,7 +209,10 @@ struct BlockSchedulerGdnFwdH {
             uint32_t currLoopIdx = taskIdx / (PING_PONG_STAGES * cubeCoreNum);
             headInnerLoop = ((currLoopIdx + 2 == taskLoops) && hasDummyHead) ? 1 : PING_PONG_STAGES;
             taskIdx = (currLoopIdx + 1) * PING_PONG_STAGES * cubeCoreNum + headInnerLoop * cubeCoreIdx;
+            isChangeBatch = true;
         }
+
+        isEmptyBatch = (batchChunks == 0);
     }
 
     CATLASS_DEVICE
@@ -214,7 +223,7 @@ struct BlockSchedulerGdnFwdH {
     CATLASS_DEVICE
     bool NeedProcessStage1() {
         GDNFwdHOffsets& stage1Offsets = GetStage1Offsets();
-        return !(lastLoop || stage1Offsets.isDummyHead);
+        return !(lastLoop || stage1Offsets.isDummyHead /*|| isEmptyBatch*/);
     }
 
     CATLASS_DEVICE
@@ -225,7 +234,7 @@ struct BlockSchedulerGdnFwdH {
     CATLASS_DEVICE
     bool NeedProcessStage2() {
         GDNFwdHOffsets& stage2Offsets = GetStage2Offsets();
-        return !(iterId == 1 || (!storeFinalState && stage2Offsets.isFinalState) || stage2Offsets.isDummyHead);
+        return !(iterId == 1 || (!storeFinalState && stage2Offsets.isFinalState) || stage2Offsets.isDummyHead /*|| isEmptyBatch*/);
     }
 };
 

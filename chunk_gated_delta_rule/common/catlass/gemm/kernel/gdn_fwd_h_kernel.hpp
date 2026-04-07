@@ -158,6 +158,12 @@ public:
 
             while (cubeBlockScheduler.isRunning) {
                 cubeBlockScheduler.InitTask();
+                if (cubeBlockScheduler.isEmptyBatch) {
+                    if (!cubeBlockScheduler.isChangeBatch) {
+                        Arch::CrossCoreWaitFlag(cubeBlockScheduler.vec2Done);
+                    }
+                    break;
+                }
                 // step 1: v_work = w @ h[i]
                 GDNFwdHOffsets& cube1Offsets = cubeBlockScheduler.GetStage1Offsets();
                 Arch::CrossCoreWaitFlag(cubeBlockScheduler.vec2Done);
@@ -223,10 +229,11 @@ public:
                 AscendC::SetFlag<AscendC::HardEvent::MTE3_MTE2>(EVENT_ID0);
                 AscendC::SetFlag<AscendC::HardEvent::MTE3_MTE2>(EVENT_ID1);
                 for (uint32_t shapeBatchIdx = 0; shapeBatchIdx < shapeBatch; shapeBatchIdx++) {
-                    for (uint32_t vHeadIdx = 0; vHeadIdx < vNumHead; vHeadIdx++) {
+                    for (uint32_t vHeadIdx = 0; vHeadIdx < vNumHead; vHeadIdx++) {                        
                         for (uint32_t tokenBatchIdx = 0; tokenBatchIdx < tokenBatch; tokenBatchIdx++) {
                             uint32_t batchIdx = isVariedLen ? tokenBatchIdx : shapeBatchIdx;
                             uint32_t chunkOffset = isVariedLen ? gmNumChunks.GetValue(tokenBatchIdx) : 0;
+                            uint32_t chunkOffsetNext = isVariedLen ? gmNumChunks.GetValue(tokenBatchIdx + 1) : -1;
                             uint32_t initialStateOffset = (batchIdx * vNumHead + vHeadIdx) * stateBlockSize;
                             uint32_t hOffset = (shapeBatchIdx * vNumHead * totalChunks + vHeadIdx * totalChunks + chunkOffset) * stateBlockSize;
                             AscendC::LocalTensor<ElementInitialState> floatUbTensor = pingpongFlag ? floatUbTensorPing : floatUbTensorPong;
@@ -234,12 +241,23 @@ public:
                             auto event_id = pingpongFlag ? EVENT_ID1 : EVENT_ID0;
                             AscendC::WaitFlag<AscendC::HardEvent::MTE3_MTE2>(event_id);
                             AscendC::DataCopy(floatUbTensor, gmInitialState[initialStateOffset], stateBlockSize);
-                            AscendC::SetFlag<AscendC::HardEvent::MTE2_V>(event_id);
-                            AscendC::WaitFlag<AscendC::HardEvent::MTE2_V>(event_id);
-                            AscendC::Cast(hUbTensor, floatUbTensor, AscendC::RoundMode::CAST_RINT, stateBlockSize);
-                            AscendC::SetFlag<AscendC::HardEvent::V_MTE3>(event_id);
-                            AscendC::WaitFlag<AscendC::HardEvent::V_MTE3>(event_id);
-                            AscendC::DataCopy(gmH[hOffset], hUbTensor, stateBlockSize);
+                            if (isVariedLen && chunkOffset == chunkOffsetNext) {
+                                // 检验chunk offset和后一个是否一致，规避空batch的InitialState的搬运
+                                // 优化点: 
+                                // 1.当前核不需要搬运自己task不需要的InitialState;
+                                // 2.交换HeadIdx循环和tokenBatchIdx循环的层级，GetValue外提;
+                                AscendC::SetFlag<AscendC::HardEvent::MTE2_MTE3>(event_id);
+                                AscendC::WaitFlag<AscendC::HardEvent::MTE2_MTE3>(event_id);
+                                AscendC::DataCopy(gmFinalState[initialStateOffset], floatUbTensor, stateBlockSize);
+                            } else {
+                                AscendC::SetFlag<AscendC::HardEvent::MTE2_V>(event_id);
+                                AscendC::WaitFlag<AscendC::HardEvent::MTE2_V>(event_id);
+                                AscendC::Cast(hUbTensor, floatUbTensor, AscendC::RoundMode::CAST_RINT, stateBlockSize);
+                                AscendC::SetFlag<AscendC::HardEvent::V_MTE3>(event_id);
+                                AscendC::WaitFlag<AscendC::HardEvent::V_MTE3>(event_id);
+                                AscendC::DataCopy(gmH[hOffset], hUbTensor, stateBlockSize);
+                            }
+
                             AscendC::SetFlag<AscendC::HardEvent::MTE3_MTE2>(event_id);
                             pingpongFlag = 1 - pingpongFlag;
                         }
@@ -254,6 +272,10 @@ public:
             Arch::CrossCoreSetFlag<0x2, PIPE_MTE3>(vecBlockScheduler.vec2Done);
             while (vecBlockScheduler.isRunning) {
                 vecBlockScheduler.InitTask();
+
+                if (vecBlockScheduler.isEmptyBatch) {
+                    break;
+                }
                 // step 2:
                 GDNFwdHOffsets& vec1Offsets = vecBlockScheduler.GetStage1Offsets();
                 // gmV = gmU - gmVWorkspace
