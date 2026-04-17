@@ -35,7 +35,8 @@ namespace Catlass::Gemm::Block {
 
 struct GDNFwdOOffsets {
     uint32_t qkOffset;
-    uint32_t ovOffset;
+    uint32_t oOffset;
+    uint32_t vOffset;
     uint32_t hOffset;
     uint32_t gOffset;
     uint32_t attnWorkOffset;
@@ -160,8 +161,10 @@ struct BlockSchedulerGdnFwdO {
         
         vHeadIdx = baseHeadIdx + headInnerIdx;
         kHeadIdx = vHeadIdx / headGroups;
-        offsets[currStage].qkOffset = (shapeBatchIdx * kNumHead * seqlen + kHeadIdx * seqlen + tokenOffset + batchChunkIdx * chunkSize) * kHeadDim;
-        offsets[currStage].ovOffset = (shapeBatchIdx * vNumHead * seqlen + vHeadIdx * seqlen + tokenOffset + batchChunkIdx * chunkSize) * vHeadDim;
+        offsets[currStage].qkOffset = (shapeBatchIdx * kNumHead * seqlen + (tokenOffset + batchChunkIdx * chunkSize) * kNumHead + kHeadIdx) * kHeadDim;
+        offsets[currStage].oOffset = (shapeBatchIdx * vNumHead * seqlen + (tokenOffset + batchChunkIdx * chunkSize) * vNumHead + vHeadIdx) * vHeadDim;
+        offsets[currStage].vOffset = (shapeBatchIdx * vNumHead * seqlen + vHeadIdx * seqlen + tokenOffset + batchChunkIdx * chunkSize) * vHeadDim;
+
         offsets[currStage].hOffset = (shapeBatchIdx * vNumHead * numChunks + vHeadIdx * numChunks + chunkIdx) * kHeadDim * vHeadDim;
         offsets[currStage].gOffset = shapeBatchIdx * vNumHead * seqlen + vHeadIdx * seqlen + tokenOffset + batchChunkIdx * chunkSize;
         offsets[currStage].attnWorkOffset = (cubeCoreIdx * PING_PONG_STAGES + currStage) * chunkSize * chunkSize;

@@ -31,8 +31,9 @@ static constexpr size_t ATTR_SCALE_IDX = 0;
 static constexpr size_t ATTR_CHUNK_SIZE_IDX = 1;
 
 static constexpr size_t DIM_BATCH = 0;
-static constexpr size_t DIM_HEAD_NUM = 1;
-static constexpr size_t DIM_SEQLEN = 2;
+static constexpr size_t DIM_SEQLEN = 1;
+static constexpr size_t DIM_HEAD_NUM_KV = 1;
+static constexpr size_t DIM_HEAD_NUM_Q = 2;
 static constexpr size_t DIM_HEAD_DIM = 3;
 
 
@@ -62,8 +63,8 @@ ge::graphStatus Tiling4ChunkFwdO(gert::TilingContext *context)
     gert::Shape vStorageShape = context->GetOptionalInputShape(INPUT_V_IDX)->GetStorageShape();
 
     int64_t seqlen = qStorageShape.GetDim(DIM_SEQLEN);
-    int64_t kNumHead = qStorageShape.GetDim(DIM_HEAD_NUM);
-    int64_t vNumHead = vStorageShape.GetDim(DIM_HEAD_NUM);
+    int64_t kNumHead = qStorageShape.GetDim(DIM_HEAD_NUM_Q);
+    int64_t vNumHead = vStorageShape.GetDim(DIM_HEAD_NUM_KV);
     int64_t kHeadDim = qStorageShape.GetDim(DIM_HEAD_DIM);
     int64_t vHeadDim = vStorageShape.GetDim(DIM_HEAD_DIM);
     int64_t isVariedLen, shapeBatch, tokenBatch;

@@ -98,7 +98,8 @@ public:
         float scale,
         uint32_t chunkSize,
         uint32_t kHeadDim,
-        uint32_t vHeadDim
+        uint32_t vHeadDim,
+        uint32_t vNumHead
         // Arch::CrossCoreFlag cube2Done,
         // Arch::CrossCoreFlag cube3Done
         )
@@ -112,6 +113,7 @@ public:
         uint32_t mCVOffset = subBlockIdx * mCVActualPerSubBlock;
         uint32_t nOffset = 0;
         int64_t offsetCV = mCVOffset * nCVActual + nOffset;
+        int64_t offsetCV_O = mCVOffset * nCVActual * vNumHead + nOffset;
 
         uint32_t gbrcStart, gbrcRealStart, gbrcReptime, gbrcEffStart, gbrcEffEnd;
         if(subBlockIdx==0)
@@ -132,11 +134,11 @@ public:
         uint32_t srcShape_[2] = {gbrcReptime*8, 1};
 
         AscendC::ResetMask();
-        AscendC::GlobalTensor<HElementOutput> hOutputThisSubBlock = hOutput[offsetCV];
+        AscendC::GlobalTensor<HElementOutput> hOutputThisSubBlock = hOutput[offsetCV_O];
         AscendC::GlobalTensor<AElementInput> attnInputThisSubBlock = attnInput[offsetCV];
         AscendC::GlobalTensor<HElementInput> hInputThisSubBlock = hInput[offsetCV];
         AscendC::GlobalTensor<GElementInput> gInputThisSubBlock = gInput;
-        AscendC::DataCopyExtParams copyParams{1, (uint32_t)(mCVActualThisSubBlock * nCVActual * sizeof(half)), 0, 0, 0};
+        AscendC::DataCopyExtParams copyParams{(uint16_t)(mCVActualThisSubBlock), (uint32_t)(nCVActual * sizeof(half)), 0, (uint32_t)(vHeadDim * (vNumHead - 1) * sizeof(half)), 0};
         AscendC::DataCopyParams gUbParams{1, (uint16_t)(mCVActual*sizeof(float)), 0, 0};
         AscendC::DataCopyPadParams gUbPadParams{false, 0, 0, 0};
         // AscendC::PipeBarrier<PIPE_ALL>();

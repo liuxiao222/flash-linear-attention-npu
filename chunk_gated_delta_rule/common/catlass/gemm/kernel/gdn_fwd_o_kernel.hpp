@@ -163,8 +163,10 @@ public:
             BlockMmadQH blockMmadQH(resource);
             BlockMmadAttenVNEW blockMmadAttenVNEW(resource);
 
-            auto qLayout = tla::MakeLayout<ElementQ, LayoutQ>(shapeBatch * kNumHead * seqlen, kHeadDim);
-            auto kLayout = tla::MakeLayout<ElementK, LayoutK>(kHeadDim, shapeBatch * kNumHead * seqlen);
+            // auto qLayout = tla::MakeLayout<ElementQ, LayoutQ>(shapeBatch * kNumHead * seqlen, kHeadDim);
+            // auto kLayout = tla::MakeLayout<ElementK, LayoutK>(kHeadDim, shapeBatch * kNumHead * seqlen);
+            auto qLayout_tile = tla::MakeLayout(MakeShape(seqlen, kHeadDim), MakeStride((int64_t)kNumHead * kHeadDim, Int<1>{}));
+            auto kLayout_tile = tla::MakeLayout(MakeShape(kHeadDim, seqlen), MakeStride(Int<1>{}, (int64_t)kNumHead * kHeadDim));
             auto hLayout = tla::MakeLayout<ElementH, LayoutH>(shapeBatch * vNumHead * seqlen * kHeadDim, vHeadDim);
             auto ointerLayout = tla::MakeLayout<ElementOinter, LayoutOinter>(coreNum * chunkSize * PING_PONG_STAGES, vHeadDim);
             auto vnewLayout = tla::MakeLayout<ElementVNEW, LayoutVNEW>(shapeBatch * vNumHead * seqlen, vHeadDim);
@@ -184,8 +186,8 @@ public:
                     int64_t cube1OffsetK = cube1Offsets.qkOffset; 
                     int64_t cube1OffsetAttn = cube1Offsets.attnWorkOffset; 
                     auto attenLayout = tla::MakeLayout<ElementAtten, LayoutAtten>(coreNum * chunkSize * PING_PONG_STAGES, cube1Offsets.blockTokens);
-                    auto tensorQ = tla::MakeTensor(gmQ[cube1OffsetQ], qLayout, Catlass::Arch::PositionGM{});
-                    auto tensorK = tla::MakeTensor(gmK[cube1OffsetK], kLayout, Catlass::Arch::PositionGM{});
+                    auto tensorQ = tla::MakeTensor(gmQ[cube1OffsetQ], qLayout_tile, Catlass::Arch::PositionGM{});
+                    auto tensorK = tla::MakeTensor(gmK[cube1OffsetK], kLayout_tile, Catlass::Arch::PositionGM{});
                     auto tensorAttn = tla::MakeTensor(gmAttnWorkspace[cube1OffsetAttn], attenLayout, Catlass::Arch::PositionGM{});
                     GemmCoord cube1Shape{cube1Offsets.blockTokens, cube1Offsets.blockTokens, kHeadDim};
                     auto tensorBlockQ = GetTile(tensorQ, tla::MakeCoord(0, 0), tla::MakeShape(cube1Shape.m(), cube1Shape.k()));
@@ -211,7 +213,7 @@ public:
                     int64_t cube2OffsetQ = cube2Offsets.qkOffset;
                     int64_t cube2OffsetH = cube2Offsets.hOffset;
                     int64_t cube2OffsetHWork = cube2Offsets.hvWorkOffset; 
-                    auto tensorQ = tla::MakeTensor(gmQ[cube2OffsetQ], qLayout, Catlass::Arch::PositionGM{});
+                    auto tensorQ = tla::MakeTensor(gmQ[cube2OffsetQ], qLayout_tile, Catlass::Arch::PositionGM{});
                     auto tensorH = tla::MakeTensor(gmH[cube2OffsetH], hLayout, Catlass::Arch::PositionGM{});
                     auto tensorHWork = tla::MakeTensor(gmHWorkspace[cube2OffsetHWork], ointerLayout, Catlass::Arch::PositionGM{});
                     GemmCoord cube2Shape{cube2Offsets.blockTokens, vHeadDim, kHeadDim};
@@ -234,7 +236,7 @@ public:
                     if(isFirstC3) Arch::CrossCoreWaitFlag(cubeBlockScheduler.vec1Done);
 
                     int64_t cube3OffsetAttnMask = cube3Offsets.attnWorkOffset; 
-                    int64_t cube3OffsetV = cube3Offsets.ovOffset; 
+                    int64_t cube3OffsetV = cube3Offsets.vOffset; 
                     int64_t cube3OffsetVWork = cube3Offsets.hvWorkOffset; 
                     auto attenLayout = tla::MakeLayout<ElementAtten, LayoutAtten>(coreNum * chunkSize * PING_PONG_STAGES, cube3Offsets.blockTokens);
                     auto tensorAttnMask = tla::MakeTensor(gmAftermaskWorkspace[cube3OffsetAttnMask], attenLayout, Catlass::Arch::PositionGM{});
@@ -308,7 +310,7 @@ public:
                     Arch::CrossCoreWaitFlag(vecBlockScheduler.cube2Done);
                     Arch::CrossCoreWaitFlag(vecBlockScheduler.cube3Done);
                     GDNFwdOOffsets& vec2Offsets = vecBlockScheduler.GetVec2Offsets();
-                    int64_t vec2OffsetO = vec2Offsets.ovOffset;
+                    int64_t vec2OffsetO = vec2Offsets.oOffset;
                     int64_t vec2OffsetG = vec2Offsets.gOffset;
                     int64_t vec2OffsetVWork = vec2Offsets.hvWorkOffset;
                     int64_t vec2OffsetHWork = vec2Offsets.hvWorkOffset;
@@ -316,7 +318,7 @@ public:
                     epilogueGDNFwdOOutput(
                         gmO[vec2OffsetO], 
                         gmG[vec2OffsetG], gmVWorkspace[vec2OffsetVWork], gmHWorkspace[vec2OffsetHWork], 
-                        scale, vec2Offsets.blockTokens, kHeadDim, vHeadDim
+                        scale, vec2Offsets.blockTokens, kHeadDim, vHeadDim, vNumHead
                     );
                     Arch::CrossCoreSetFlag<0x2, PIPE_MTE3>(vecBlockScheduler.vec2Done);
                 }
