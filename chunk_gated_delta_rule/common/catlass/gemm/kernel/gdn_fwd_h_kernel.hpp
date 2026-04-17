@@ -182,7 +182,6 @@ public:
                                     "vWorkOffset=%d, blockTokens=%d, chunkIdx=%d, batchIdx=%d, headIdx=%d\n",
                                         offset.isInitialState, offset.isFinalState, offset.initialStateOffset, offset.finalStateOffset, offset.hSrcOffset, offset.hDstOffset, offset.uvOffset, offset.wkOffset, offset.wOffset, offset.gOffset, 
                                         offset.hWorkOffset, offset.vWorkOffset, offset.blockTokens, offset.chunkIdx, offset.batchIdx, offset.headIdx);
-                    Arch::CrossCoreSetFlag<0x2, PIPE_FIX>(cubeBlockScheduler.cube1Done);
 #endif
                 }
                 Arch::CrossCoreSetFlag<0x2, PIPE_FIX>(cubeBlockScheduler.cube1Done);
@@ -351,7 +350,7 @@ public:
                         }
 
                         const GDNFwdHOffsets& cube1Offsets = cubeBlockScheduler.GetCurTaskOffsets(stream);
-                        Arch::CrossCoreWaitFlag(cubeBlockScheduler.vec2Done);
+                        Arch::CrossCoreWaitFlag(cubeBlockScheduler.vec2Done[i]);
                         
                         int64_t cube1OffsetW = cube1Offsets.wOffset;
                         int64_t cube1OffsetH = cube1Offsets.hSrcOffset;
@@ -414,8 +413,8 @@ public:
                 currStage ^= 0x01;
             }
 
-            Arch::CrossCoreWaitFlag(cubeBlockScheduler.vec2Done);
-            Arch::CrossCoreWaitFlag(cubeBlockScheduler.vec2Done);
+            Arch::CrossCoreWaitFlag(cubeBlockScheduler.vec2Done[0]);
+            Arch::CrossCoreWaitFlag(cubeBlockScheduler.vec2Done[1]);
         }
 
         if ASCEND_IS_AIV {
@@ -484,8 +483,8 @@ public:
 
             
 
-            Arch::CrossCoreSetFlag<0x2, PIPE_MTE3>(vecBlockScheduler.vec2Done);
-            Arch::CrossCoreSetFlag<0x2, PIPE_MTE3>(vecBlockScheduler.vec2Done);
+            Arch::CrossCoreSetFlag<0x2, PIPE_MTE3>(vecBlockScheduler.vec2Done[0]);
+            Arch::CrossCoreSetFlag<0x2, PIPE_MTE3>(vecBlockScheduler.vec2Done[1]);
             uint32_t currStage = 0; // 0: V1, 1: V2
             while (vecBlockScheduler.isRunning) {
                 if (currStage == 0) {
@@ -546,7 +545,7 @@ public:
                             Arch::CrossCoreWaitFlag(vecBlockScheduler.cube2Done);
                         }
 
-                        Arch::CrossCoreSetFlag<0x2, PIPE_MTE3>(vecBlockScheduler.vec2Done);
+                        Arch::CrossCoreSetFlag<0x2, PIPE_MTE3>(vecBlockScheduler.vec2Done[i]);
                     }
                 }
 

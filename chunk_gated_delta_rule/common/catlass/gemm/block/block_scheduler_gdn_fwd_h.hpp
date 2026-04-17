@@ -142,7 +142,11 @@ struct BlockSchedulerGdnFwdH {
     Arch::CrossCoreFlag cube1Done{0};
     Arch::CrossCoreFlag vec1Done{1};
     Arch::CrossCoreFlag cube2Done{2};
+#if OLD_VER     
     Arch::CrossCoreFlag vec2Done{3};
+#else
+    Arch::CrossCoreFlag vec2Done[PING_PONG_STAGES] = {3, 4};
+#endif    
 
     CATLASS_DEVICE
     BlockSchedulerGdnFwdH() {}
